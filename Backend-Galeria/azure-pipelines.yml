@@ -1,0 +1,102 @@
+trigger:
+  branches:
+    include:
+      - main
+
+pool:
+  vmImage: ubuntu-latest
+
+variables:
+  SSH_KEY_PATH: $(Build.SourcesDirectory)/id_rsa
+  SSH_HOST: azureuser@4.228.226.129
+
+stages:
+  - stage: Deploy
+    jobs:
+      - job: DeployToAzureVM
+        steps:
+          # ✅ Descargar clave SSH
+          - task: DownloadSecureFile@1
+            name: FetchSSHKey
+            inputs:
+              secureFile: backend-galeria_key.pem
+
+          - script: |
+              mv $(Agent.TempDirectory)/backend-galeria_key.pem $(SSH_KEY_PATH)
+              chmod 600 $(SSH_KEY_PATH)
+            displayName: "Guardar clave SSH"
+
+          # 📦 Empaquetar archivos
+          - script: |
+              echo "📦 Preparando archivos..."
+              mkdir deploy_temp
+              cp -r scripts docker-compose.yml nginx services infrastructure .env package.json deploy_temp/
+              cp start-all.sh deploy_temp/scripts/
+              tar -czf app.tar.gz -C deploy_temp .
+            displayName: "Crear archivo comprimido"
+
+          # 📤 Subir a la VM
+          - script: |
+              echo "📤 Subiendo a la VM..."
+              scp -i $(SSH_KEY_PATH) -o StrictHostKeyChecking=no app.tar.gz ${SSH_HOST}:~/backend-galeria/
+            displayName: "Subir a VM"
+
+          # 🚀 Desplegar y configurar en VM
+          - script: |
+              ssh -i $(SSH_KEY_PATH) -o StrictHostKeyChecking=no ${SSH_HOST} '
+                set -e
+
+                echo "🔧 Instalando dependencias básicas..."
+                sudo apt update -y
+                sudo apt install -y curl unzip gnupg lsb-release
+
+                echo "🐳 Instalando Docker y Docker Compose..."
+                if ! command -v docker &>/dev/null; then
+                  curl -fsSL https://get.docker.com | sudo bash
+                  sudo usermod -aG docker $USER
+                fi
+                if ! command -v docker-compose &>/dev/null; then
+                  sudo curl -L "https://github.com/docker/compose/releases/download/1.29.2/docker-compose-$(uname -s)-$(uname -m)" -o /usr/local/bin/docker-compose
+                  sudo chmod +x /usr/local/bin/docker-compose
+                fi
+                sudo systemctl start docker
+                sudo systemctl enable docker
+
+                echo "📦 Instalando Node.js + Nest CLI..."
+                curl -fsSL https://deb.nodesource.com/setup_18.x | sudo -E bash -
+                sudo apt install -y nodejs
+                sudo npm install -g @nestjs/cli
+
+                echo "🐘 Instalando PostgreSQL..."
+                sudo apt install -y postgresql postgresql-contrib
+                sudo systemctl enable postgresql
+                sudo systemctl start postgresql
+
+                echo "🗂️ Preparando proyecto..."
+                cd ~/backend-galeria
+                rm -rf ./project
+                mkdir -p project
+                tar xzf app.tar.gz -C project
+                cd project
+
+                echo "🧼 Deteniendo y limpiando servicios anteriores..."
+                docker compose down --remove-orphans || echo "⚠️ Nada que detener"
+                docker system prune -af || echo "⚠️ Docker ya limpio"
+
+                echo "🚀 Ejecutando script de despliegue..."
+                chmod +x scripts/start-all.sh
+                scripts/start-all.sh > start-all-output.log 2>&1 || {
+                  echo "❌ Error en start-all.sh:"
+                  tail -n 20 start-all-output.log
+                  exit 1
+                }
+
+                echo "✅ Despliegue completado con éxito"
+                tail -n 10 start-all-output.log
+              '
+            displayName: "Configurar entorno y ejecutar despliegue"
+
+          # 🧽 Limpiar temporales locales
+          - script: |
+              rm -rf deploy_temp app.tar.gz
+            displayName: "Eliminar temporales"

@@ -1,0 +1,8 @@
+Para que funcione instala (creo que estan todas).
+
+npm install react-router-dom
+npm install axios
+npm install -D prettier eslint
+npm install dompurify
+npm install browser-image-compression
+npm install react-hot-toast

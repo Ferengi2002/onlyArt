@@ -1,0 +1,17 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+img {
+    -webkit-user-drag: none;
+    user-select: none;
+}
+
+img {
+    pointer-events: none;
+}
+
+body {
+    @apply font-sans text-neutral-800 bg-white;
+}

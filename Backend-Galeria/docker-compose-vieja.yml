@@ -1,0 +1,347 @@
+version: '3.8'
+
+services:
+  # ======================
+  # DATABASES & INFRASTRUCTURE
+  # ======================
+  
+  nginx:
+    image: nginx:alpine
+    container_name: gallery-nginx
+    restart: unless-stopped
+    ports:
+      - "80:80"     # Puerto principal de la aplicación
+      - "443:443"   # HTTPS (opcional)
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf
+      - artwork_processed:/var/www/images:ro  # Solo lectura para seguridad
+      - nginx_cache:/var/cache/nginx
+      - nginx_logs:/var/log/nginx
+    depends_on:
+      - api-gateway
+      - artwork-service
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: gallery-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: gallery_password_2024
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./scripts/init-databases.sql:/docker-entrypoint-initdb.d/init-databases.sql
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: gallery-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ======================
+  # MICROSERVICES
+  # ======================
+
+  api-gateway:
+    build:
+      context: ./services/api-gateway
+      dockerfile: Dockerfile
+    container_name: gallery-api-gateway
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - PORT=3000
+      - JWT_SECRET=c6cd6af03dc5bb7e65fcf4cc1b1f72022bf9f61fe4c88368bbebb89d6233f3c9
+      - ALLOWED_ORIGINS=http://localhost:3000,http://localhost:8080
+      # Service URLs
+      - AUTH_SERVICE_URL=http://auth-service:3001
+      - IDENTITY_SERVICE_URL=http://identity-vault-service:3002
+      - PROFILE_SERVICE_URL=http://anonymous-profile-service:3003
+      - ARTWORK_SERVICE_URL=http://artwork-service:3004
+      - TRANSACTION_SERVICE_URL=http://transaction-service:3005
+      - PAYMENT_SERVICE_URL=http://payment-service:3006
+      - NGINX_ENABLED=true
+      - PUBLIC_BASE_URL=http://localhost 
+
+    depends_on:
+      - auth-service
+      - identity-vault-service
+      - anonymous-profile-service
+      - artwork-service
+      - transaction-service
+      - payment-service
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/v1/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  auth-service:
+    build:
+      context: ./services/auth-service
+      dockerfile: Dockerfile
+    container_name: gallery-auth-service
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=development
+      - PORT=3001
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=postgres
+      - DB_PASSWORD=gallery_password_2024
+      - DB_DATABASE=auth_db
+      - JWT_SECRET=c6cd6af03dc5bb7e65fcf4cc1b1f72022bf9f61fe4c88368bbebb89d6233f3c9
+      - JWT_REFRESH_SECRET=c9f801291af30a07c967b352bb656323ad451407ed887799b31c4bc744e6b00b
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  identity-vault-service:
+    build:
+      context: ./services/identity-vault-service
+      dockerfile: Dockerfile
+    container_name: gallery-identity-vault
+    restart: unless-stopped
+    ports:
+      - "3002:3002"
+    environment:
+      - NODE_ENV=development
+      - PORT=3002
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=postgres
+      - DB_PASSWORD=gallery_password_2024
+      - DB_DATABASE=identity_vault_db
+      - ENCRYPTION_KEY=c48173bd6b8fcbc5652d2e3a77b5b70607b87f459dc8101e637f1d50ac7a633f
+      - INTERNAL_API_TOKEN=3ad6b4bdc733c3b6b7dc5b6877f3a79a878bfcbe9501255ac1d6873cdc94f17c
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3002/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  anonymous-profile-service:
+    build:
+      context: ./services/anonymous-profile-service
+      dockerfile: Dockerfile
+    container_name: gallery-profile-service
+    restart: unless-stopped
+    ports:
+      - "3003:3003"
+    environment:
+      - NODE_ENV=development
+      - PORT=3003
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=postgres
+      - DB_PASSWORD=gallery_password_2024
+      - DB_DATABASE=profile_db
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - JWT_SECRET=c6cd6af03dc5bb7e65fcf4cc1b1f72022bf9f61fe4c88368bbebb89d6233f3c9
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3003/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  artwork-service:
+    build:
+      context: ./services/artwork-service
+      dockerfile: Dockerfile
+    container_name: gallery-artwork-service
+    restart: unless-stopped
+    ports:
+      - "3004:3004"
+    environment:
+      - NODE_ENV=development
+      - PORT=3004
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=postgres
+      - DB_PASSWORD=gallery_password_2024
+      - DB_DATABASE=artwork_db
+      - JWT_SECRET=c6cd6af03dc5bb7e65fcf4cc1b1f72022bf9f61fe4c88368bbebb89d6233f3c9
+      - UPLOAD_DIR=/app/uploads/artworks
+      - PROCESSED_DIR=/app/processed/artworks
+      - ALLOWED_ORIGINS=http://localhost:3000
+      - PUBLIC_BASE_URL=http://localhost         # nginx será la entrada principal
+      - NGINX_ENABLED=true                       # habilitar modo nginx
+      - NGINX_IMAGE_BASE_URL=http://localhost/images
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery-network
+    volumes:
+      - artwork_uploads:/app/uploads
+      - artwork_processed:/app/processed
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  transaction-service:
+    build:
+      context: ./services/transaction-service
+      dockerfile: Dockerfile
+    container_name: gallery-transaction-service
+    restart: unless-stopped
+    ports:
+      - "3005:3005"
+    environment:
+      - NODE_ENV=development
+      - PORT=3005
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=postgres
+      - DB_PASSWORD=gallery_password_2024
+      - DB_DATABASE=transaction_db
+      - JWT_SECRET=c6cd6af03dc5bb7e65fcf4cc1b1f72022bf9f61fe4c88368bbebb89d6233f3c9
+      - ARTWORK_SERVICE_URL=http://artwork-service:3004
+      - PAYMENT_SERVICE_URL=http://payment-service:3006
+      - INTERNAL_API_TOKEN=3ad6b4bdc733c3b6b7dc5b6877f3a79a878bfcbe9501255ac1d6873cdc94f17c
+    depends_on:
+      postgres:
+        condition: service_healthy
+      artwork-service:
+        condition: service_healthy
+      payment-service:
+        condition: service_healthy
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3005/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  payment-service:
+    build:
+      context: ./services/payment-service
+      dockerfile: Dockerfile
+    container_name: gallery-payment-service
+    restart: unless-stopped
+    ports:
+      - "3006:3006"
+    environment:
+      - NODE_ENV=development
+      - PORT=3006
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_USERNAME=postgres
+      - DB_PASSWORD=gallery_password_2024
+      - DB_DATABASE=payment_db
+      - JWT_SECRET=c6cd6af03dc5bb7e65fcf4cc1b1f72022bf9f61fe4c88368bbebb89d6233f3c9
+      - PAYMENT_ENCRYPTION_KEY=ca0d0645b7d3c246770ecc3796103018ffeeddccf2f56f9b3eec44adf6d92ccd937458bfd5f530bb2b367a1b7b4cf479d7041c4c216678099428cab0922a3d93
+      - ALLOWED_ORIGINS=http://localhost:3000
+      # Stripe (opcional - para testing)
+      - STRIPE_SECRET_KEY=sk_test_51RkZZeD8wO3RJQt9kXjChv8EBG0dAomtENtwQNBc4acs808VQ5i6rNfihN4lmdA8fRhH7zZuWkuYfHy0wDokfKB1002HH4rSqF
+      - STRIPE_WEBHOOK_SECRET=pk_test_51RkZZeD8wO3RJQt9xrssvWGHMinOr0LJNN0ZP4rs0KNsBBJTycHh4YEfnPFbzyfF6ZFgVNiDcHRD7GJwF3OakuV700lSIRHgHm
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gallery-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3006/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ======================
+  # UTILITIES
+  # ======================
+
+  adminer:
+    image: adminer:latest
+    container_name: gallery-adminer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      - ADMINER_DEFAULT_SERVER=postgres
+    depends_on:
+      - postgres
+    networks:
+      - gallery-network
+
+# ======================
+# NETWORKS & VOLUMES
+# ======================
+
+networks:
+  gallery-network:
+    driver: bridge
+    name: anonymous-art-gallery
+
+volumes:
+  postgres_data:
+    name: gallery_postgres_data
+  redis_data:
+    name: gallery_redis_data
+  artwork_uploads:
+    name: gallery_artwork_uploads
+  artwork_processed:
+    name: gallery_artwork_processed
+  nginx_cache:
+    name: gallery_nginx_cache
+    driver: local
+  nginx_logs:
+    name: gallery_nginx_logs
+    driver: local

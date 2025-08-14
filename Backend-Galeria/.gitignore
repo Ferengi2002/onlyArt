@@ -1,0 +1,106 @@
+# --- Node.js dependencies ---
+node_modules/
+**/node_modules/
+
+# Logs
+logs/
+*.log
+*.log.*
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+pnpm-debug.log*
+
+# Build outputs
+dist/
+build/
+**/dist/
+**/build/
+
+# Test outputs
+coverage/
+.nyc_output
+*.test-results.json
+*.coverage
+
+# Environment variables
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Docker
+docker-compose.override.yml
+docker-compose.dev.yml
+*.local.yml
+*.env
+.dockerignore
+.copilot
+
+# OS and system files
+.DS_Store
+Thumbs.db
+
+# Temporary files and folders
+tmp/
+temp/
+.temp
+.tmp
+*.tmp
+*.temp
+pids
+*.pid
+*.pid.lock
+*.seed
+
+# Diagnostic reports
+report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# IDE/editor files
+.vscode/
+.idea/
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+*.swp
+*.swo
+*.bak
+
+# VSCode workspace settings (except specific project settings)
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+
+# Scripts
+scripts/*.log
+scripts/*.tmp
+scripts/*.bak
+
+# Shared folder
+shared/node_modules/
+shared/dist/
+shared/build/
+shared/.env
+shared/.env.*
+
+# Service folders (for microservice pattern, redundant with **/ patterns above)
+services/*/node_modules/
+services/*/dist/
+services/*/build/
+services/*/.env
+services/*/.env.*
+
+# GitHub Copilot (if used)
+scripts/github-copilot-setup.sh.log
+
+
+#ignora la carpeta processed y upload del servicio artwork
+services/artwork-service/processed/
+services/artwork-service/uploads/
+
